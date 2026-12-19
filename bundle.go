@@ -80,17 +80,29 @@ func cleanRoot(root string) (string, error) {
 		return "", errors.New("Choose a local absolute workspace folder.")
 	}
 	root = filepath.Clean(root)
-	resolved, err := filepath.EvalSymlinks(root)
-	if err != nil || !samePath(root, resolved) {
-		return "", errors.New("Workspace must exist and cannot use symbolic links or redirects.")
+	// Check the components as entered before allowing the OS to expand a
+	// DOS 8.3 alias or normalize the casing. Never follow a redirected root.
+	for cur := root; ; cur = filepath.Dir(cur) {
+		info, err := os.Lstat(cur)
+		if err != nil || !info.IsDir() || redirectedNode(cur, info) {
+			return "", errors.New("Workspace must exist and cannot use symbolic links or redirects.")
+		}
+		if filepath.Dir(cur) == cur {
+			break
+		}
 	}
-	info, err := os.Lstat(root)
-	if err != nil || !info.IsDir() || unsafeNode(root, info) {
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", errors.New("Could not resolve the workspace folder.")
+	}
+	info, err := os.Lstat(resolved)
+	if err != nil || !info.IsDir() || unsafeNode(resolved, info) {
 		return "", errors.New("Choose a readable, ordinary local folder.")
 	}
-	return root, nil
+	return resolved, nil
 }
 func safePath(root, path string) (string, error) {
+	inputRoot := filepath.Clean(root)
 	root, err := cleanRoot(root)
 	if err != nil {
 		return "", err
@@ -101,7 +113,10 @@ func safePath(root, path string) (string, error) {
 		}
 		path = filepath.Join(root, path)
 	}
-	rel, err := filepath.Rel(root, path)
+	rel, err := filepath.Rel(inputRoot, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		rel, err = filepath.Rel(root, path)
+	}
 	if err != nil || !filepath.IsLocal(rel) || !allowedName(rel) {
 		return "", errors.New("File is outside the workspace, sensitive, hidden, or unsupported.")
 	}
@@ -112,15 +127,21 @@ func safePath(root, path string) (string, error) {
 		if err != nil || unsafeNode(cur, info) {
 			return "", errors.New("File is missing, inaccessible, or a redirect.")
 		}
-		if samePath(cur, path) && !info.Mode().IsRegular() {
-			return "", errors.New("Select an ordinary text file.")
-		}
+
 	}
 	info, err := os.Lstat(cur)
 	if err != nil || !info.Mode().IsRegular() {
 		return "", errors.New("Select an ordinary text file.")
 	}
-	return cur, nil
+	resolved, err := filepath.EvalSymlinks(cur)
+	if err != nil {
+		return "", errors.New("Could not resolve the selected file.")
+	}
+	name, err := filepath.Rel(root, resolved)
+	if err != nil || !filepath.IsLocal(name) || !allowedName(name) {
+		return "", errors.New("The resolved file is outside the workspace or is not supported.")
+	}
+	return resolved, nil
 }
 
 var credentials = regexp.MustCompile(`(?i)(-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-(proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16})`)
@@ -157,12 +178,20 @@ func BuildBundle(root, task string, paths []string) (Bundle, error) {
 	names := make([]string, 0, len(paths))
 	seen := map[string]bool{}
 	total := 0
+	var canonical string
+	if len(paths) > 0 {
+		var err error
+		canonical, err = cleanRoot(root)
+		if err != nil {
+			return Bundle{}, err
+		}
+	}
 	for _, p := range paths {
 		abs, err := safePath(root, p)
 		if err != nil {
 			return Bundle{}, fmt.Errorf("%s: %w", filepath.Base(p), err)
 		}
-		rel, err := filepath.Rel(filepath.Clean(root), abs)
+		rel, err := filepath.Rel(canonical, abs)
 		if err != nil {
 			return Bundle{}, err
 		}

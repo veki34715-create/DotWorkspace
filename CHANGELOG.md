@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Normalize ordinary Windows short paths while still rejecting redirected workspaces and files.
+
 ## 0.1.0
 
 - Native, portable Windows workspace picker and task composer.

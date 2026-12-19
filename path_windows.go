@@ -2,12 +2,12 @@ package main
 
 import (
 	"os"
-	"strings"
 	"syscall"
 )
 
-func samePath(a, b string) bool { return strings.EqualFold(a, b) }
-func unsafeNode(path string, info os.FileInfo) bool {
+func unsafeNode(path string, info os.FileInfo) bool     { return windowsNode(path, info, 0x6) }
+func redirectedNode(path string, info os.FileInfo) bool { return windowsNode(path, info, 0) }
+func windowsNode(path string, info os.FileInfo, extra uint32) bool {
 	if info.Mode()&os.ModeSymlink != 0 {
 		return true
 	}
@@ -19,9 +19,7 @@ func unsafeNode(path string, info os.FileInfo) bool {
 	if err != nil {
 		return true
 	}
-	const hidden = 0x2
-	const system = 0x4
 	const reparse = 0x400
 	const offline = 0x1000
-	return attrs&(hidden|system|reparse|offline) != 0
+	return attrs&(extra|reparse|offline) != 0
 }
