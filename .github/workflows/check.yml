@@ -1,0 +1,25 @@
+name: Test and build
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go vet ./...
+      - run: go test -v ./...
+      - if: runner.os == 'Windows'
+        run: go build -trimpath -ldflags="-H windowsgui -s -w" -o DotWorkspace.exe .
+      - if: runner.os == 'Windows'
+        name: Exercise Windows controls and reviewed apply
+        run: |
+          $p = Start-Process .\DotWorkspace.exe -ArgumentList --ui-smoke -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
